@@ -191,23 +191,134 @@ document.querySelector("#clear-courses")?.addEventListener("click", () => {
 
 const residenceForm = document.querySelector("#residence-form");
 const residenceArea = document.querySelector("#residence-area");
+const residenceTerm = document.querySelector("#residence-term");
+const residenceBonus = document.querySelector("#residence-bonus");
 const savedResidence = readStorage(RESIDENCE_KEY, {});
 if (residenceArea && typeof savedResidence.area === "string") residenceArea.value = savedResidence.area;
+if (residenceBonus && savedResidence.bonus !== undefined) residenceBonus.value = savedResidence.bonus;
 
-function renderResidenceArea() {
-  const areaOutput = document.querySelector("#residence-result-area");
-  if (areaOutput) areaOutput.textContent = residenceArea?.value.trim() || "거주지역을 입력해 주세요";
+function normalizeRegion(value) {
+  return value.replace(/[\s,·ㆍ]/g, "").toLowerCase();
 }
 
+const distanceTiers = [
+  { tier: 1, points: 70 },
+  { tier: 2, points: 60 },
+  { tier: 3, points: 50 },
+  { tier: 4, points: 40 },
+];
+const tierOneProvinces = ["강원", "경상", "전라", "제주", "충청", "세종"];
+const tierOneGyeonggi = ["연천", "포천", "가평", "양평", "여주", "파주", "동두천", "양주"];
+const tierTwoSeoul = ["도봉구", "강북구", "노원구", "은평구", "종로구", "성북구", "중랑구", "동대문구", "광진구", "성동구", "중구", "서대문구", "강서구", "강동구"];
+const tierTwoGyeonggi = ["고양시", "광주시", "구리시", "하남시", "김포시", "남양주시", "용인시", "의정부시", "이천시", "안성시", "평택시"];
+const tierThreeSeoul = ["마포구", "용산구", "양천구", "영등포구", "동작구", "구로구", "관악구", "금천구", "서초구", "강남구", "송파구"];
+const tierThreeGyeonggi = ["오산시", "화성시", "부천시", "성남시"];
+const tierThreeIncheon = ["서구", "계양구", "동구", "부평구", "미추홀구", "남동구", "연수구"];
+const tierFourGyeonggi = ["과천시", "광명시", "군포시", "수원시", "시흥시", "안산시", "안양시", "의왕시"];
+
+function containsRegion(region, names) {
+  return names.some((name) => region.includes(normalizeRegion(name)));
+}
+
+function getDistanceTier(area) {
+  const region = normalizeRegion(area);
+  if (!region) return null;
+  if (containsRegion(region, ["해외", "재외국민", "외국인"])) return distanceTiers[0];
+  if (containsRegion(region, tierOneProvinces)) return distanceTiers[0];
+  if (containsRegion(region, ["강화군", "옹진군"]) || (region.includes("인천") && region.includes("중구"))) return distanceTiers[0];
+  if (containsRegion(region, tierOneGyeonggi)) return distanceTiers[0];
+  if (containsRegion(region, tierTwoSeoul) || containsRegion(region, tierTwoGyeonggi)) return distanceTiers[1];
+  if (containsRegion(region, tierThreeSeoul) || containsRegion(region, tierThreeGyeonggi) || containsRegion(region, tierThreeIncheon)) return distanceTiers[2];
+  if (containsRegion(region, tierFourGyeonggi)) return distanceTiers[3];
+  return null;
+}
+
+function getCourseTerms() {
+  const terms = new Map();
+  courses.forEach((course) => {
+    if (!course.year || !course.term) return;
+    const key = `${course.year}-${course.term}`;
+    terms.set(key, { key, year: Number(course.year), term: Number(course.term), label: `${course.year}학년 ${course.term}학기` });
+  });
+  return [...terms.values()].sort((a, b) => a.year - b.year || a.term - b.term);
+}
+
+function populateResidenceTerms() {
+  if (!residenceTerm) return;
+  const terms = getCourseTerms();
+  residenceTerm.replaceChildren();
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = terms.length ? "성적 학기 선택" : "Home에 입력된 학기가 없습니다";
+  placeholder.disabled = true;
+  placeholder.selected = true;
+  residenceTerm.append(placeholder);
+  terms.forEach((item) => {
+    const option = document.createElement("option");
+    option.value = item.key;
+    option.textContent = item.label;
+    residenceTerm.append(option);
+  });
+  if (!terms.length) return;
+  const savedTerm = terms.find((item) => item.key === savedResidence.term);
+  const selectedTerm = savedTerm || terms[terms.length - 1];
+  residenceTerm.value = selectedTerm.key;
+}
+
+function renderResidenceScore() {
+  if (!residenceArea || !residenceTerm || !residenceBonus) return;
+  const area = residenceArea.value.trim();
+  const tier = getDistanceTier(area);
+  const selectedTerm = getCourseTerms().find((item) => item.key === residenceTerm.value);
+  const semesterCourses = selectedTerm
+    ? courses.filter((course) => `${course.year}-${course.term}` === selectedTerm.key)
+    : [];
+  const gpaText = getGpa(semesterCourses);
+  const bonus = Math.min(10, Math.max(0, Number(residenceBonus.value) || 0));
+  const areaNode = document.querySelector("#residence-result-area");
+  const tierNode = document.querySelector("#residence-tier");
+  const distanceNode = document.querySelector("#distance-score");
+  const termNode = document.querySelector("#residence-term-label");
+  const academicNode = document.querySelector("#academic-score");
+  const bonusNode = document.querySelector("#residence-bonus-score");
+  const totalNode = document.querySelector("#dorm-total-score");
+  const messageNode = document.querySelector("#dorm-message");
+
+  areaNode.textContent = area || "거주지역을 입력해 주세요";
+  tierNode.textContent = tier ? `${tier.tier}순위` : (area ? "지역 확인 필요" : "지역 미확인");
+  distanceNode.textContent = tier ? String(tier.points) : "—";
+  termNode.textContent = selectedTerm ? selectedTerm.label : "학기 미선택";
+  bonusNode.textContent = bonus.toFixed(1).replace(/\.0$/, "");
+
+  const gpa = gpaText === "—" ? null : Number(gpaText);
+  const academicPoints = gpa === null ? null : Math.round((gpa / 4.5 * 20 + Number.EPSILON) * 100) / 100;
+  academicNode.textContent = academicPoints === null ? "—" : academicPoints.toFixed(2);
+  if (tier && academicPoints !== null) {
+    totalNode.textContent = (tier.points + academicPoints + bonus).toFixed(2);
+    messageNode.textContent = `성적 ${gpaText} / 4.5점을 20점 만점으로 비례 환산했습니다.`;
+  } else {
+    totalNode.textContent = "—";
+    const notes = [];
+    if (!tier) notes.push(area ? "입력한 지역이 표에 있는지 확인해 주세요." : "거주지역을 입력해 주세요.");
+    if (gpa === null) notes.push("선택한 학기에 평점 산출 대상 성적이 없습니다.");
+    messageNode.textContent = notes.join(" ");
+  }
+}
+
+populateResidenceTerms();
+residenceArea?.addEventListener("change", renderResidenceScore);
+residenceTerm?.addEventListener("change", renderResidenceScore);
+residenceBonus?.addEventListener("input", renderResidenceScore);
 residenceForm?.addEventListener("submit", (event) => {
   event.preventDefault();
-  const area = residenceArea.value.trim();
-  if (!area) return;
-  writeStorage(RESIDENCE_KEY, { area });
-  renderResidenceArea();
+  writeStorage(RESIDENCE_KEY, {
+    area: residenceArea.value.trim(),
+    term: residenceTerm.value,
+    bonus: Number(residenceBonus.value),
+  });
+  renderResidenceScore();
 });
-
-if (residenceArea) renderResidenceArea();
+renderResidenceScore();
 
 const revealItems = document.querySelectorAll(".reveal");
 if ("IntersectionObserver" in window) {
